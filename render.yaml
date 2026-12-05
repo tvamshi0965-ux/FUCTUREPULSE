@@ -1,0 +1,50 @@
+# FeaturePulse — Render blueprint
+# Deploy: Render Dashboard → New → Blueprint → connect this repo.
+# Services: Postgres + backend (Docker) + frontend (static site).
+
+databases:
+  - name: featurepulse-db
+    databaseName: featurepulse
+    user: featurepulse
+    plan: free
+
+services:
+  - type: web
+    name: featurepulse-api
+    runtime: docker
+    rootDir: backend
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: featurepulse-db
+          property: connectionString
+      - key: CORS_ORIGIN
+        value: https://featurepulse-web.onrender.com
+      - key: FLAG_CACHE_TTL
+        value: "30"
+      # REDIS_URL intentionally unset — app degrades to DB reads when Redis is absent.
+      # Optional: add a Render Key Value instance and set REDIS_URL=redis://...
+
+  - type: web
+    name: featurepulse-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    plan: free
+    envVars:
+      - key: VITE_API_URL
+        value: https://featurepulse-api.onrender.com
+    # SPA fallback — client-side routing needs all paths to serve index.html
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

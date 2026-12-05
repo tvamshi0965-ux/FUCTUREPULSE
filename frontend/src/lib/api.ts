@@ -1,6 +1,8 @@
 import axios from 'axios';
 
-export const api = axios.create({ baseURL: '/api' });
+const API_ORIGIN = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
+
+export const api = axios.create({ baseURL: `${API_ORIGIN}/api` });
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('fp_token');
@@ -14,7 +16,7 @@ async function tryRefresh(): Promise<boolean> {
   const refreshToken = localStorage.getItem('fp_refresh');
   if (!refreshToken) return false;
   try {
-    const r = await axios.post('/api/auth/refresh', { refreshToken });
+    const r = await axios.post(`${API_ORIGIN}/api/auth/refresh`, { refreshToken });
     localStorage.setItem('fp_token', r.data.token);
     localStorage.setItem('fp_refresh', r.data.refreshToken);
     return true;
@@ -43,4 +45,4 @@ api.interceptors.response.use(
   },
 );
 
-export const API_BASE = import.meta.env.VITE_API_URL ?? '';
+export const API_BASE = API_ORIGIN;
