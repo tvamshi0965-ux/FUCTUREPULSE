@@ -1,0 +1,45 @@
+replicaCount: 2
+
+image:
+  repository: featurepulse-backend
+  tag: latest
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: true
+  className: nginx
+  host: api.featurepulse.dev
+  tls:
+    enabled: true
+    secretName: featurepulse-tls
+
+config:
+  nodeEnv: production
+  port: "4000"
+  corsOrigin: https://app.featurepulse.dev
+  jwtExpiresIn: 12h
+  refreshTokenTtlDays: "30"
+  flagCacheTtl: "30"
+  aiProvider: heuristic
+  aiModel: gpt-4o-mini
+
+secrets:
+  # Provide via --set or external secrets; never commit real values.
+  databaseUrl: ""
+  redisUrl: "redis://redis:6379"
+  jwtSecret: ""
+  integrationSecret: ""
+  githubWebhookSecret: ""
+  aiApiKey: ""
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { cpu: 500m, memory: 512Mi }
+
+probes:
+  readinessPath: /readyz
+  livenessPath: /healthz

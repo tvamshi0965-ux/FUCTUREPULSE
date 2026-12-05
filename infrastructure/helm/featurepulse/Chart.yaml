@@ -1,0 +1,11 @@
+# FeaturePulse Helm chart — minimal but production-oriented.
+# Usage: helm install featurepulse ./infrastructure/helm/featurepulse -f values.yaml
+apiVersion: v2
+name: featurepulse
+description: AI-powered feature flagging & progressive delivery platform
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+
+# templates/ lives alongside this file:
+#   deployment.yaml, service.yaml, ingress.yaml, secret.yaml, configmap.yaml

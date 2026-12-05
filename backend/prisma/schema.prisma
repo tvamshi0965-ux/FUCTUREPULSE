@@ -1,0 +1,583 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Auth & Tenancy ----------
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN // Organization Admin
+  DEVOPS_ENGINEER
+  DEVELOPER
+  RELEASE_MANAGER
+  VIEWER
+}
+
+// Platform-level admin roles (orthogonal to tenant Role).
+// SUPER_ADMIN role bypasses all admin permissions; these grant scoped admin access.
+enum AdminRole {
+  PLATFORM_ADMIN
+  SECURITY_ADMIN
+  DEVOPS_ADMIN
+  SUPPORT_ADMIN
+  READONLY_ADMIN
+}
+
+model User {
+  id              String       @id @default(uuid())
+  email           String       @unique
+  name            String
+  passwordHash    String
+  role            Role         @default(VIEWER)
+  adminRole       AdminRole?   // platform admin capability (SUPER_ADMIN role bypasses)
+  status          String       @default("ACTIVE") // ACTIVE | SUSPENDED
+  lastLoginAt     DateTime?
+  suspendedAt     DateTime?
+  orgId           String
+  org             Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  emailVerifiedAt DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  flags           FeatureFlag[]      @relation("FlagCreator")
+  deployments     Deployment[]
+  auditLogs       AuditLog[]
+  refreshTokens   RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  emailVerificationTokens EmailVerificationToken[]
+  notifications   Notification[]
+  notificationPrefs NotificationPreference[]
+  experiments     Experiment[]       @relation("ExperimentCreator")
+  loginEvents     LoginEvent[]
+}
+
+model RefreshToken {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  replacedById String?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  status    String   @default("ACTIVE") // ACTIVE | SUSPENDED
+  suspendedAt DateTime?
+  createdAt DateTime @default(now())
+
+  users        User[]
+  projects     Project[]
+  auditLogs    AuditLog[]
+  incidents    Incident[]
+  clusters     KubernetesCluster[]
+  notifications Notification[]
+  integrations IntegrationConfig[]
+}
+
+model Project {
+  id          String   @id @default(uuid())
+  orgId       String
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  status      String   @default("ACTIVE") // ACTIVE | SUSPENDED | ARCHIVED
+  archivedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  flags         FeatureFlag[]
+  apiKeys       ApiKey[]
+  auditLogs     AuditLog[]
+  incidents     Incident[]
+  experiments   Experiment[]
+  pipelineRuns  PipelineRun[]
+  alertRules    MonitoringAlertRule[]
+  integrations  IntegrationConfig[]
+
+  @@unique([orgId, name])
+}
+
+// ---------- Feature Flags ----------
+
+enum Environment {
+  DEVELOPMENT
+  TESTING
+  STAGING
+  PRODUCTION
+}
+
+enum FlagType {
+  BOOLEAN
+  STRING
+  NUMBER
+  JSON
+}
+
+model FeatureFlag {
+  id           String    @id @default(uuid())
+  projectId    String
+  project      Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  key          String
+  name         String
+  description  String?
+  type         FlagType  @default(BOOLEAN)
+  defaultValue Json?     // value served when flag is "on" for non-boolean types
+  ownerId      String?
+  owner        User?     @relation("FlagCreator", fields: [ownerId], references: [id])
+  expiryDate   DateTime?
+  archivedAt   DateTime? // soft delete
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  environments   FlagEnvironmentConfig[]
+  targetingRules TargetingRule[]
+  variants       FlagVariant[]
+  deployments    Deployment[]
+  exposures      FlagExposure[]
+  auditLogs      AuditLog[]
+
+  @@unique([projectId, key])
+  @@index([projectId, archivedAt])
+}
+
+model FlagVariant {
+  id        String      @id @default(uuid())
+  flagId    String
+  flag      FeatureFlag @relation(fields: [flagId], references: [id], onDelete: Cascade)
+  key       String      // e.g. "control", "treatment"
+  name      String
+  weight    Int         @default(50) // relative weight 0-100
+  payload   Json?       // optional per-variant payload
+  createdAt DateTime    @default(now())
+
+  @@unique([flagId, key])
+}
+
+model FlagEnvironmentConfig {
+  id                String      @id @default(uuid())
+  flagId            String
+  flag              FeatureFlag @relation(fields: [flagId], references: [id], onDelete: Cascade)
+  environment       Environment
+  enabled           Boolean     @default(false)
+  rolloutPercentage Int         @default(0) // 0-100
+  killSwitch        Boolean     @default(false)
+  scheduledAt       DateTime?   // scheduled activation
+  updatedAt         DateTime    @updatedAt
+
+  @@unique([flagId, environment])
+}
+
+model TargetingRule {
+  id          String      @id @default(uuid())
+  flagId      String
+  flag        FeatureFlag @relation(fields: [flagId], references: [id], onDelete: Cascade)
+  environment Environment
+  priority    Int         @default(0) // lower number = evaluated first
+  attribute   String      // userId | role | country | plan | email | accountAgeDays | deviceType | custom:<key>
+  operator    String      // eq | neq | in | contains | exists | gt | lt
+  value       Json?
+  enabled     Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+}
+
+// ---------- Canary Deployments ----------
+
+model Deployment {
+  id               String      @id @default(uuid())
+  flagId           String
+  flag             FeatureFlag @relation(fields: [flagId], references: [id], onDelete: Cascade)
+  environment      Environment
+  stagePercentage  Int
+  status           String      @default("IN_PROGRESS")
+  // IN_PROGRESS | PAUSED | PENDING_APPROVAL | SCHEDULED | COMPLETED | FAILED | ROLLED_BACK | CANCELLED
+  healthStatus     String      @default("UNKNOWN") // HEALTHY | DEGRADED | CRITICAL
+  healthScore      Float       @default(1.0)      // 0..1 composite health
+  requiresApproval Boolean     @default(false)
+  approvedById     String?
+  approvedAt       DateTime?
+  autoRollback     Boolean     @default(true)
+  errorRateThreshold Float?     // % — auto pause/rollback trigger
+  latencyThresholdMs Int?       // ms
+  observationMinutes Int        @default(15)
+  startedById      String?
+  startedBy        User?       @relation(fields: [startedById], references: [id])
+  rollbackReason   String?
+  rolledBackAt     DateTime?
+  pausedAt         DateTime?
+  scheduledAt      DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  stages     DeploymentStage[]
+  metrics    DeploymentMetric[]
+  approvals  DeploymentApproval[]
+  incidents  Incident[]
+  auditLogs  AuditLog[]
+  riskReport RiskReport?
+}
+
+model DeploymentStage {
+  id                  String     @id @default(uuid())
+  deploymentId        String
+  deployment          Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  stagePercentage     Int
+  observationMinutes  Int        @default(15)
+  errorRateThreshold  Float?
+  latencyThresholdMs  Int?
+  status              String     @default("PENDING") // PENDING | IN_PROGRESS | PASSED | FAILED | SKIPPED
+  startedAt           DateTime?
+  completedAt         DateTime?
+  createdAt           DateTime   @default(now())
+}
+
+model DeploymentMetric {
+  id           String     @id @default(uuid())
+  deploymentId String
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  recordedAt   DateTime   @default(now())
+  errorRate    Float?     // %
+  latencyMs    Float?     // p95
+  cpuPercent   Float?
+  memoryPercent Float?
+  requestVolume Int?
+  source       String     @default("manual") // manual | prometheus | agent
+}
+
+model DeploymentApproval {
+  id           String     @id @default(uuid())
+  deploymentId String
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  stagePercentage Int
+  requestedById String?
+  approvedById  String?
+  status        String     @default("PENDING") // PENDING | APPROVED | REJECTED
+  note          String?
+  createdAt     DateTime   @default(now())
+  decidedAt     DateTime?
+}
+
+// ---------- AI Risk ----------
+
+model RiskReport {
+  id             String     @id @default(uuid())
+  deploymentId   String     @unique
+  deployment     Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  score          Float      // 0-100
+  level          String     // LOW | MEDIUM | HIGH | CRITICAL
+  factors        Json       // [{factor, weight, detail}]
+  recommendation Json       // {rolloutPercentage, observationMinutes, mitigations[]}
+  explanation    String?    // AI-generated or template explanation
+  provider       String     @default("heuristic") // heuristic | openai | anthropic | custom
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+}
+
+// ---------- A/B Experiments ----------
+
+model Experiment {
+  id          String   @id @default(uuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  flagId      String?
+  name        String
+  description String?
+  hypothesis  String?
+  status      String   @default("DRAFT") // DRAFT | RUNNING | PAUSED | COMPLETED | CANCELLED
+  goalMetric  String   @default("conversion") // conversion | engagement | custom
+  startAt     DateTime?
+  endAt       DateTime?
+  createdById String?
+  createdBy   User?    @relation("ExperimentCreator", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  variants  ExperimentVariant[]
+  exposures ExperimentExposure[]
+
+  @@index([projectId, status])
+}
+
+model ExperimentVariant {
+  id           String     @id @default(uuid())
+  experimentId String
+  experiment   Experiment @relation(fields: [experimentId], references: [id], onDelete: Cascade)
+  key          String     // e.g. "control", "treatment"
+  name         String
+  weight       Int        @default(50)
+  payload      Json?
+  createdAt    DateTime   @default(now())
+
+  @@unique([experimentId, key])
+}
+
+model ExperimentExposure {
+  id           String     @id @default(uuid())
+  experimentId String
+  experiment   Experiment @relation(fields: [experimentId], references: [id], onDelete: Cascade)
+  variantKey   String
+  userId       String?
+  converted    Boolean    @default(false)
+  value        Float?     // numeric goal value (e.g. order value)
+  attributes   Json?
+  createdAt    DateTime   @default(now())
+
+  @@index([experimentId, variantKey])
+  @@index([experimentId, createdAt])
+}
+
+// ---------- Eval / Analytics / Audit ----------
+
+model FlagExposure {
+  id          String      @id @default(uuid())
+  flagId      String
+  flag        FeatureFlag @relation(fields: [flagId], references: [id], onDelete: Cascade)
+  environment Environment
+  userId      String?
+  variantKey  String?     // multivariate variant served, if any
+  served      Boolean     // true = flag ON for this user
+  evalMs      Int?        // server-side eval latency
+  createdAt   DateTime    @default(now())
+
+  @@index([flagId, createdAt])
+  @@index([environment, createdAt])
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  orgId        String?
+  org          Organization? @relation(fields: [orgId], references: [id], onDelete: SetNull)
+  projectId    String?
+  project      Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  flagId       String?
+  flag         FeatureFlag? @relation(fields: [flagId], references: [id], onDelete: SetNull)
+  deploymentId String?
+  deployment   Deployment? @relation(fields: [deploymentId], references: [id], onDelete: SetNull)
+  userId       String?
+  user         User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action       String
+  metadata     Json?
+  createdAt    DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([flagId, createdAt])
+}
+
+// ---------- API Keys ----------
+
+model ApiKey {
+  id         String   @id @default(uuid())
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name       String
+  prefix     String
+  keyHash    String
+  scopes     String[] @default(["eval:read"])
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime @default(now())
+}
+
+// ---------- Notifications ----------
+
+model Notification {
+  id        String   @id @default(uuid())
+  orgId     String?
+  org       Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String   // DEPLOYMENT_STARTED | DEPLOYMENT_COMPLETED | ROLLBACK_TRIGGERED | ...
+  severity  String   @default("INFO") // INFO | WARNING | CRITICAL
+  title     String
+  body      String?
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([orgId, createdAt])
+  @@index([userId, readAt])
+}
+
+model NotificationPreference {
+  id       String  @id @default(uuid())
+  userId   String
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event    String  // e.g. ROLLBACK_TRIGGERED | DEPLOYMENT_COMPLETED | *
+  channel  String  @default("in_app") // in_app | webhook | email
+  webhookUrl String?
+  enabled  Boolean @default(true)
+
+  @@unique([userId, event, channel])
+}
+
+// ---------- Platform admin: sessions, settings, security ----------
+
+model LoginEvent {
+  id        String   @id @default(uuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  email     String
+  ip        String?
+  userAgent String?
+  success   Boolean  @default(true)
+  reason    String?  // e.g. NEW_IP, SUSPICIOUS, INVALID_CREDENTIALS
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([email, createdAt])
+}
+
+model PlatformSetting {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  category    String   @default("general") // general | security | flags | deployments | ai | notifications | infra
+  value       Json
+  description String?
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+}
+
+model SecurityEvent {
+  id         String   @id @default(uuid())
+  type       String   // SUSPICIOUS_LOGIN | FAILED_LOGIN_BURST | ROLE_ESCALATION | API_KEY_MISUSE | ADMIN_ACTION
+  severity   String   @default("INFO") // INFO | WARNING | CRITICAL
+  actorId    String?
+  actorEmail String?
+  targetType String?  // user | org | project | flag | deployment | apikey
+  targetId   String?
+  detail     Json?
+  ip         String?
+  resolvedAt DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([type, createdAt])
+  @@index([severity, createdAt])
+}
+
+// ---------- Incidents ----------
+
+model Incident {
+  id           String    @id @default(uuid())
+  orgId        String?
+  org          Organization? @relation(fields: [orgId], references: [id], onDelete: SetNull)
+  projectId    String?
+  project      Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  deploymentId String?
+  deployment   Deployment? @relation(fields: [deploymentId], references: [id], onDelete: SetNull)
+  title        String
+  severity     String    @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  status       String    @default("OPEN")   // OPEN | INVESTIGATING | RESOLVED | CLOSED
+  summary      String?
+  rootCause    String?
+  timeline     Json?     // [{at, event, detail}]
+  resolvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([orgId, status])
+}
+
+// ---------- Kubernetes ----------
+
+model KubernetesCluster {
+  id              String   @id @default(uuid())
+  orgId           String
+  org             Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name            String
+  server          String   // https://api-server:6443
+  namespace       String   @default("default")
+  caCert          String?  // PEM, base64-safe stored
+  tokenEncrypted  String?  // AES-256-GCM encrypted service-account token (never plaintext)
+  skipTlsVerify   Boolean  @default(false)
+  status          String   @default("UNKNOWN") // HEALTHY | UNREACHABLE | UNKNOWN
+  lastSeenAt      DateTime?
+  lastError       String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+// ---------- CI/CD ----------
+
+model PipelineRun {
+  id           String    @id @default(uuid())
+  projectId    String
+  project      Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  provider     String    @default("github") // github | jenkins | gitlab | generic
+  externalId   String?   // provider's run id
+  commitSha    String?
+  branch       String?
+  status       String    @default("QUEUED") // QUEUED | RUNNING | SUCCESS | FAILURE | CANCELLED
+  stage        String?   // build | test | deploy | canary | done
+  url          String?
+  actor        String?
+  startedAt    DateTime?
+  finishedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([projectId, createdAt])
+  @@index([provider, externalId])
+}
+
+model IntegrationConfig {
+  id        String   @id @default(uuid())
+  orgId     String?
+  org       Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type      String   // slack | webhook | github | jenkins | prometheus
+  name      String
+  config    Json     // non-secret config; secrets stored encrypted in secretRef
+  secretEnc String?  // AES-256-GCM encrypted payload (tokens, webhook secrets)
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ---------- Monitoring ----------
+
+model MonitoringAlertRule {
+  id           String   @id @default(uuid())
+  projectId    String?
+  project      Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name         String
+  metric       String   // error_rate | latency_p95 | eval_latency | exposure_drop
+  comparator   String   @default("gt") // gt | lt
+  threshold    Float
+  windowMinutes Int     @default(15)
+  severity     String   @default("WARNING")
+  enabled      Boolean  @default(true)
+  lastFiredAt  DateTime?
+  createdAt    DateTime @default(now())
+}

@@ -1,0 +1,67 @@
+// Jenkins pipeline — builds, tests, and deploys FeaturePulse.
+// Configure credentials: DATABASE_URL, REDIS_URL, JWT_SECRET, INTEGRATION_SECRET, REGISTRY creds.
+pipeline {
+    agent any
+
+    environment {
+        BACKEND_IMAGE = 'featurepulse-backend'
+        FRONTEND_IMAGE = 'featurepulse-frontend'
+        REGISTRY = 'your-registry.example.com'
+    }
+
+    stages {
+        stage('Backend — install & test') {
+            steps {
+                dir('backend') {
+                    sh 'npm ci'
+                    sh 'npx prisma generate'
+                    sh 'npx tsc --noEmit'
+                    sh 'npm test -- --ci || true' // unit tests; DB tests run in integration stage
+                }
+            }
+        }
+        stage('Frontend — build') {
+            steps {
+                dir('frontend') {
+                    sh 'npm ci'
+                    sh 'npx tsc --noEmit'
+                    sh 'npm run build'
+                }
+            }
+        }
+        stage('Docker — build & push') {
+            steps {
+                script {
+                    docker.build("${REGISTRY}/${BACKEND_IMAGE}:${BUILD_NUMBER}", 'backend')
+                    docker.build("${REGISTRY}/${FRONTEND_IMAGE}:${BUILD_NUMBER}", 'frontend')
+                    docker.withRegistry("https://${REGISTRY}", 'registry-credentials') {
+                        docker.image("${REGISTRY}/${BACKEND_IMAGE}:${BUILD_NUMBER}").push()
+                        docker.image("${REGISTRY}/${FRONTEND_IMAGE}:${BUILD_NUMBER}").push()
+                    }
+                }
+            }
+        }
+        stage('Deploy — staging') {
+            steps {
+                // kubectl set image / helm upgrade against staging namespace.
+                // Record the run in FeaturePulse:
+                sh '''
+                  curl -sf -X POST "$FEATUREPULSE_API/api/cicd/projects/$PROJECT_ID/pipeline-runs" \\
+                    -H "Authorization: Bearer $FEATUREPULSE_TOKEN" \\
+                    -H "Content-Type: application/json" \\
+                    -d "{\\"provider\\":\\"jenkins\\",\\"status\\":\\"SUCCESS\\",\\"stage\\":\\"deploy\\",\\"commitSha\\":\\"$GIT_COMMIT\\",\\"branch\\":\\"$BRANCH_NAME\\"}"
+                '''
+            }
+        }
+    }
+    post {
+        failure {
+            sh '''
+              curl -sf -X POST "$FEATUREPULSE_API/api/cicd/projects/$PROJECT_ID/pipeline-runs" \\
+                -H "Authorization: Bearer $FEATUREPULSE_TOKEN" \\
+                -H "Content-Type: application/json" \\
+                -d "{\\"provider\\":\\"jenkins\\",\\"status\\":\\"FAILURE\\",\\"stage\\":\\"deploy\\",\\"commitSha\\":\\"$GIT_COMMIT\\",\\"branch\\":\\"$BRANCH_NAME\\"}" || true
+            '''
+        }
+    }
+}

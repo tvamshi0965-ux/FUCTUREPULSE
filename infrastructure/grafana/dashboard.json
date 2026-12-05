@@ -1,0 +1,49 @@
+{
+  "dashboard": {
+    "title": "FeaturePulse Overview",
+    "uid": "featurepulse-overview",
+    "schemaVersion": 39,
+    "refresh": "30s",
+    "time": { "from": "now-6h", "to": "now" },
+    "panels": [
+      {
+        "id": 1,
+        "type": "stat",
+        "title": "Flags",
+        "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+        "targets": [{ "expr": "featurepulse_flags_total", "legendFormat": "flags" }]
+      },
+      {
+        "id": 2,
+        "type": "stat",
+        "title": "Evals (last hour)",
+        "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+        "targets": [{ "expr": "featurepulse_evaluations_total", "legendFormat": "evals" }]
+      },
+      {
+        "id": 3,
+        "type": "stat",
+        "title": "Active canaries",
+        "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+        "targets": [{ "expr": "featurepulse_active_deployments", "legendFormat": "active" }]
+      },
+      {
+        "id": 4,
+        "type": "timeseries",
+        "title": "Evaluations & deployments",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+        "targets": [
+          { "expr": "featurepulse_evaluations_total", "legendFormat": "evals/h" },
+          { "expr": "featurepulse_deployments_total", "legendFormat": "deployments" }
+        ]
+      },
+      {
+        "id": 5,
+        "type": "timeseries",
+        "title": "Active deployments",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+        "targets": [{ "expr": "featurepulse_active_deployments", "legendFormat": "active" }]
+      }
+    ]
+  }
+}

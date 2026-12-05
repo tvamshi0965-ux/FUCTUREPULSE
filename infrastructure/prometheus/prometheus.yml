@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: featurepulse-api
+    metrics_path: /metrics # expose via monitoring router or dedicated endpoint
+    static_configs:
+      - targets: ['featurepulse-api:4000']
+    # If /metrics requires auth, use a bearer token:
+    # authorization:
+    #   credentials_file: /etc/prometheus/secrets/fp_token
+
+  - job_name: featurepulse-prometheus
+    static_configs:
+      - targets: ['localhost:9090']

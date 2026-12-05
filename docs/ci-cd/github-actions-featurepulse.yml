@@ -1,0 +1,45 @@
+# Copy to .github/workflows/featurepulse-deploy.yml in your app repo.
+# Records pipeline runs to FeaturePulse and can trigger canary deploys.
+name: Deploy with FeaturePulse
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build & test
+        run: |
+          npm ci
+          npm test
+
+      - name: Deploy to staging
+        run: ./deploy.sh staging
+
+      - name: Notify FeaturePulse — pipeline success
+        if: success()
+        env:
+          FEATUREPULSE_TOKEN: ${{ secrets.FEATUREPULSE_TOKEN }}
+          FEATUREPULSE_API: ${{ secrets.FEATUREPULSE_API_URL }}
+          PROJECT_ID: ${{ secrets.FEATUREPULSE_PROJECT_ID }}
+        run: |
+          curl -sf -X POST "$FEATUREPULSE_API/api/cicd/projects/$PROJECT_ID/pipeline-runs" \
+            -H "Authorization: Bearer $FEATUREPULSE_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "{\"provider\":\"github\",\"status\":\"SUCCESS\",\"stage\":\"deploy\",\"commitSha\":\"${{ github.sha }}\",\"branch\":\"${{ github.ref_name }}\"}"
+
+      - name: Notify FeaturePulse — pipeline failure
+        if: failure()
+        env:
+          FEATUREPULSE_TOKEN: ${{ secrets.FEATUREPULSE_TOKEN }}
+          FEATUREPULSE_API: ${{ secrets.FEATUREPULSE_API_URL }}
+          PROJECT_ID: ${{ secrets.FEATUREPULSE_PROJECT_ID }}
+        run: |
+          curl -sf -X POST "$FEATUREPULSE_API/api/cicd/projects/$PROJECT_ID/pipeline-runs" \
+            -H "Authorization: Bearer $FEATUREPULSE_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "{\"provider\":\"github\",\"status\":\"FAILURE\",\"stage\":\"deploy\",\"commitSha\":\"${{ github.sha }}\",\"branch\":\"${{ github.ref_name }}\"}" || true

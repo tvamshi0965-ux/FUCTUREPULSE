@@ -1,0 +1,15 @@
+{{- $fullName := include "featurepulse.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}-config
+  namespace: {{ .Release.Namespace }}
+data:
+  NODE_ENV: {{ .Values.config.nodeEnv | quote }}
+  PORT: {{ .Values.config.port | quote }}
+  CORS_ORIGIN: {{ .Values.config.corsOrigin | quote }}
+  JWT_EXPIRES_IN: {{ .Values.config.jwtExpiresIn | quote }}
+  REFRESH_TOKEN_TTL_DAYS: {{ .Values.config.refreshTokenTtlDays | quote }}
+  FLAG_CACHE_TTL: {{ .Values.config.flagCacheTtl | quote }}
+  AI_PROVIDER: {{ .Values.config.aiProvider | quote }}
+  AI_MODEL: {{ .Values.config.aiModel | quote }}

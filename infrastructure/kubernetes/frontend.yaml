@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: featurepulse-web
+  namespace: featurepulse
+spec:
+  selector: { app: featurepulse-web }
+  ports: [{ port: 80, targetPort: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: featurepulse-web
+  namespace: featurepulse
+  labels: { app: featurepulse-web }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: featurepulse-web }
+  template:
+    metadata:
+      labels: { app: featurepulse-web }
+    spec:
+      containers:
+        - name: web
+          image: featurepulse-frontend:latest
+          ports: [{ containerPort: 80 }]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 128Mi }
